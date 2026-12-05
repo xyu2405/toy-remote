@@ -88,7 +88,7 @@
     margin-top: 16px; padding: 10px;
     background: #111; border-radius: 8px;
     font-size: 11px; color: #666;
-    max-height: 120px; overflow-y: auto;
+    max-height: 140px; overflow-y: auto;
     word-break: break-all;
   }
 </style>
@@ -119,23 +119,23 @@
   <button class="btn-stop" onclick="stopAll()">⛔ 全部停止</button>
 </div>
 <script>
-const SERVICE = 0xFFE0;
-const CHAR_WRITE = 0xFFE1;
-const MODES = ['恒定','脉冲','渐强','渐弱','呼吸','快闪','慢闪','随机'];
-let deviceType = 'K';
-let device = null, characteristic = null;
-let currentCmds = [];
-let sendTimer = null;
-let frontMode = 1, frontLevel = 0, backLevel = 0;
+var SERVICE = 'ffe0';
+var CHAR_WRITE = 'ffe1';
+var MODES = ['恒定','脉冲','渐强','渐弱','呼吸','快闪','慢闪','随机'];
+var deviceType = 'K';
+var device = null, characteristic = null;
+var currentCmds = [];
+var sendTimer = null;
+var frontMode = 1, frontLevel = 0, backLevel = 0;
 function getResendInterval() { return deviceType === 'K' ? 100 : 1500; }
 function buildModeGrid() {
-  const grid = document.getElementById('modeGrid');
+  var grid = document.getElementById('modeGrid');
   grid.innerHTML = '';
-  MODES.forEach((name, i) => {
-    const btn = document.createElement('button');
+  MODES.forEach(function(name, i) {
+    var btn = document.createElement('button');
     btn.className = 'mode-btn' + (i === 0 ? ' active' : '');
     btn.textContent = name;
-    btn.onclick = () => selectMode(i + 1);
+    btn.onclick = function() { selectMode(i + 1); };
     grid.appendChild(btn);
   });
 }
@@ -157,22 +157,25 @@ function selectDevice(type) {
     clearInterval(sendTimer);
     sendTimer = setInterval(sendLoop, getResendInterval());
   }
-  log('切换到 ' + (type === 'K' ? '按摩棒 K' : '吮吸 H'));
+  addLog('切换到 ' + (type === 'K' ? '按摩棒 K' : '吮吸 H'));
 }
 function selectMode(m) {
   frontMode = m;
-  document.querySelectorAll('.mode-btn').forEach((b, i) => {
-    b.classList.toggle('active', i === m - 1);
-  });
+  var btns = document.querySelectorAll('.mode-btn');
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].classList.toggle('active', i === m - 1);
+  }
   updateCmds();
 }
-function bytes(...a) { return new Uint8Array(a); }
+function bytes() {
+  return new Uint8Array(Array.prototype.slice.call(arguments));
+}
 function frontCmd(mode, level) { return bytes(0x55, 0x04, 0x00, 0x00, mode, level, 0xAA); }
 function backCmd(level) { return bytes(0x55, 0x03, level, 0x00, 0x00, 0x00); }
 function stopFrontCmd() { return bytes(0x55, 0x04, 0x00, 0x00, 0x00, 0x00, 0xAA); }
 function stopBackCmd() { return bytes(0x55, 0x03, 0x00, 0x00, 0x00, 0x00); }
 function updateCmds() {
-  const cmds = [];
+  var cmds = [];
   if (frontLevel > 0) cmds.push(frontCmd(frontMode, frontLevel));
   else cmds.push(stopFrontCmd());
   if (deviceType === 'K') {
@@ -192,98 +195,88 @@ function setBack() {
   updateCmds(); resetIdle();
 }
 function setStatus(text, cls) {
-  const el = document.getElementById('status');
+  var el = document.getElementById('status');
   el.textContent = text;
   el.className = 'status' + (cls ? ' ' + cls : '');
 }
-function log(msg) {
-  const el = document.getElementById('log');
-  const t = new Date().toLocaleTimeString();
+function addLog(msg) {
+  var el = document.getElementById('log');
+  var t = new Date().toLocaleTimeString();
   el.textContent = t + ' ' + msg + '\n' + el.textContent;
 }
-async function toggleConnect() {
+function toggleConnect() {
   if (characteristic) {
-    await doStop();
-    if (device && device.gatt.connected) device.gatt.disconnect();
+    doStop();
+    if (device && device.gatt && device.gatt.connected) {
+      device.gatt.disconnect();
+    }
     characteristic = null; device = null;
     clearInterval(sendTimer); sendTimer = null;
     setStatus('已断开');
     document.getElementById('connectBtn').textContent = '连接设备';
     document.getElementById('connectBtn').classList.remove('connected');
-    log('断开'); return;
+    addLog('断开');
+    return;
   }
-  try {
-    setStatus('扫描中…');
-    log('开始扫描… 设备类型=' + deviceType);
-    var requestOpts;
-    try {
-      // 方案一：用 service filter
-      device = await navigator.bluetooth.requestDevice({
-        filters: [{ services: [SERVICE] }],
-        optionalServices: [SERVICE],
-      });
-    } catch (e1) {
-      log('方案一失败: ' + (e1.message || e1) + '，尝试方案二…');
-      // 方案二：用 namePrefix
-      try {
-        device = await navigator.bluetooth.requestDevice({
-          filters: [{ namePrefix: 'SL278' }],
-          optionalServices: [SERVICE],
-        });
-      } catch (e2) {
-        log('方案二失败: ' + (e2.message || e2) + '，尝试方案三…');
-        // 方案三：接受所有设备
-        device = await navigator.bluetooth.requestDevice({
-          acceptAllDevices: true,
-          optionalServices: [SERVICE],
-        });
-      }
-    }
-    log('选中设备: ' + (device.name || '未知名称') + ' id=' + device.id);
-    device.addEventListener('gattserverdisconnected', () => {
+  setStatus('扫描中… 请在弹出的列表里选择你的设备');
+  addLog('开始扫描… 设备类型=' + deviceType);
+  addLog('Web Bluetooth: ' + (navigator.bluetooth ? '可用' : '不可用'));
+  navigator.bluetooth.requestDevice({
+    acceptAllDevices: true,
+    optionalServices: ['ffe0']
+  }).then(function(dev) {
+    device = dev;
+    addLog('选中设备: ' + (dev.name || '未知') + ' id=' + dev.id);
+    dev.addEventListener('gattserverdisconnected', function() {
       characteristic = null;
       clearInterval(sendTimer); sendTimer = null;
       setStatus('连接断开', 'error');
       document.getElementById('connectBtn').textContent = '连接设备';
       document.getElementById('connectBtn').classList.remove('connected');
-      log('蓝牙断开');
+      addLog('蓝牙断开');
     });
     setStatus('连接中…');
-    log('GATT 连接中…');
-    const gatt = await device.gatt.connect();
-    log('GATT 已连接，获取服务…');
-    const service = await gatt.getPrimaryService(SERVICE);
-    log('服务 FFE0 已找到，获取特征…');
-    characteristic = await service.getCharacteristic(CHAR_WRITE);
-    log('特征 FFE1 已找到，发送握手…');
-    const handshake = [
-      bytes(0x55, 0x04, 0x00, 0x00, 0x01, 0xFF, 0xAA),
-      bytes(0x55, 0x04, 0x00, 0x00, 0x00, 0x00, 0xAA),
-      bytes(0x55, 0x03, 0x00, 0x00, 0x00, 0x00),
-    ];
-    for (const h of handshake) {
-      await characteristic.writeValueWithoutResponse(h);
-    }
-    log('握手完成');
+    addLog('GATT 连接中…');
+    return dev.gatt.connect();
+  }).then(function(gatt) {
+    addLog('GATT 已连接，获取服务 FFE0…');
+    return gatt.getPrimaryService('ffe0');
+  }).then(function(service) {
+    addLog('服务 FFE0 已找到，获取特征 FFE1…');
+    return service.getCharacteristic('ffe1');
+  }).then(function(ch) {
+    characteristic = ch;
+    addLog('特征 FFE1 已找到，发送握手…');
+    var h1 = bytes(0x55, 0x04, 0x00, 0x00, 0x01, 0xFF, 0xAA);
+    var h2 = bytes(0x55, 0x04, 0x00, 0x00, 0x00, 0x00, 0xAA);
+    var h3 = bytes(0x55, 0x03, 0x00, 0x00, 0x00, 0x00);
+    return ch.writeValueWithoutResponse(h1)
+      .then(function() { return ch.writeValueWithoutResponse(h2); })
+      .then(function() { return ch.writeValueWithoutResponse(h3); });
+  }).then(function() {
+    addLog('握手完成 ✅');
     currentCmds = [stopFrontCmd()];
     if (deviceType === 'K') currentCmds.push(stopBackCmd());
     sendTimer = setInterval(sendLoop, getResendInterval());
-    setStatus('已连接 · ' + (device.name || (deviceType === 'K' ? 'SL278K' : 'SL278H')), 'connected');
+    var name = device.name || (deviceType === 'K' ? 'SL278K' : 'SL278H');
+    setStatus('已连接 · ' + name, 'connected');
     document.getElementById('connectBtn').textContent = '断开连接';
     document.getElementById('connectBtn').classList.add('connected');
-    log('✅ 已连接 ' + (device.name || ''));
-  } catch (e) {
-    setStatus('连接失败: ' + (e.message || String(e)), 'error');
-    log('❌ 错误: ' + (e.message || String(e)) + ' | ' + (e.name || ''));
-  }
+    addLog('✅ 已连接 ' + name);
+  }).catch(function(e) {
+    var msg = (e && e.message) ? e.message : String(e);
+    var name = (e && e.name) ? e.name : '';
+    setStatus('连接失败: ' + msg, 'error');
+    addLog('❌ 错误: ' + msg + ' [' + name + ']');
+  });
 }
-async function sendLoop() {
+function sendLoop() {
   if (!characteristic) return;
-  for (const cmd of currentCmds) {
-    try { await characteristic.writeValueWithoutResponse(cmd); } catch {}
-  }
+  currentCmds.forEach(function(cmd) {
+    try { characteristic.writeValueWithoutResponse(cmd); } catch(e) {}
+  });
 }
-async function doStop() {
+function doStop() {
   currentCmds = [stopFrontCmd()];
   if (deviceType === 'K') currentCmds.push(stopBackCmd());
   document.getElementById('frontSlider').value = 0;
@@ -292,23 +285,23 @@ async function doStop() {
   document.getElementById('backVal').textContent = '0';
   frontLevel = 0; backLevel = 0;
   if (characteristic) {
-    for (let i = 0; i < 5; i++) {
+    for (var i = 0; i < 5; i++) {
       try {
-        await characteristic.writeValueWithoutResponse(stopFrontCmd());
-        if (deviceType === 'K') await characteristic.writeValueWithoutResponse(stopBackCmd());
-      } catch {}
+        characteristic.writeValueWithoutResponse(stopFrontCmd());
+        if (deviceType === 'K') characteristic.writeValueWithoutResponse(stopBackCmd());
+      } catch(e) {}
     }
   }
-  setTimeout(() => { currentCmds = []; }, 500);
-  log('已停止');
+  setTimeout(function() { currentCmds = []; }, 500);
+  addLog('已停止');
 }
 function stopAll() { doStop(); }
-document.addEventListener('visibilitychange', () => { if (document.hidden) doStop(); });
-window.addEventListener('beforeunload', () => { doStop(); });
-let idleTimer = null;
+document.addEventListener('visibilitychange', function() { if (document.hidden) doStop(); });
+window.addEventListener('beforeunload', function() { doStop(); });
+var idleTimer = null;
 function resetIdle() {
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => { doStop(); log('10分钟无操作，自动停止'); }, 10 * 60 * 1000);
+  idleTimer = setTimeout(function() { doStop(); addLog('10分钟无操作，自动停止'); }, 10 * 60 * 1000);
 }
 document.addEventListener('touchstart', resetIdle);
 document.addEventListener('click', resetIdle);
