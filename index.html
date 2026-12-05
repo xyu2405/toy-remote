@@ -220,7 +220,6 @@ function toggleConnect() {
   }
   setStatus('扫描中… 请在弹出的列表里选择你的设备');
   addLog('开始扫描… 设备类型=' + deviceType);
-  addLog('Web Bluetooth: ' + (navigator.bluetooth ? '可用' : '不可用'));
   navigator.bluetooth.requestDevice({
     acceptAllDevices: true,
     optionalServices: ['ffe0']
@@ -296,7 +295,8 @@ function doStop() {
   addLog('已停止');
 }
 function stopAll() { doStop(); }
-document.addEventListener('visibilitychange', function() { if (document.hidden) doStop(); });
+/* 切换到后台时不再自动停止，让玩具在后台继续运行 */
+/* 只有关闭网页时停止 */
 window.addEventListener('beforeunload', function() { doStop(); });
 var idleTimer = null;
 function resetIdle() {
