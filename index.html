@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>小月的遥控器</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    background: #1a1a2e; color: #eee;
+    min-height: 100vh; display: flex; flex-direction: column;
+    padding: 16px; padding-bottom: 120px;
+  }
+  h1 { font-size: 20px; text-align: center; margin-bottom: 12px; font-weight: 600; }
+  .status {
+    text-align: center; font-size: 13px; color: #aaa;
+    margin-bottom: 16px; min-height: 18px;
+  }
+  .status.connected { color: #4ade80; }
+  .status.error { color: #f87171; }
+  .device-select {
+    display: flex; gap: 8px; margin-bottom: 16px;
+  }
+  .device-btn {
+    flex: 1; padding: 12px; border: 2px solid #333;
+    border-radius: 12px; background: transparent;
+    color: #ccc; font-size: 14px; font-weight: 600;
+    cursor: pointer; text-align: center;
+  }
+  .device-btn.active { border-color: #a78bfa; color: #a78bfa; background: rgba(167,139,250,0.1); }
+  .device-btn:active { opacity: 0.7; }
+  .btn-connect {
+    display: block; width: 100%; padding: 14px;
+    border: none; border-radius: 12px;
+    font-size: 16px; font-weight: 600;
+    background: #3b82f6; color: #fff;
+    cursor: pointer; margin-bottom: 20px;
+  }
+  .btn-connect:active { opacity: 0.8; }
+  .btn-connect.connected { background: #4ade80; color: #1a1a2e; }
+  .section-title {
+    font-size: 13px; color: #888; text-transform: uppercase;
+    letter-spacing: 1px; margin-bottom: 8px; margin-top: 16px;
+  }
+  .slider-group { margin-bottom: 16px; }
+  .slider-label {
+    display: flex; justify-content: space-between;
+    font-size: 14px; margin-bottom: 6px;
+  }
+  .slider-label span:last-child { color: #60a5fa; font-weight: 600; }
+  input[type="range"] {
+    -webkit-appearance: none; width: 100%; height: 8px;
+    border-radius: 4px; background: #333; outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 28px; height: 28px;
+    border-radius: 50%; background: #60a5fa; cursor: pointer;
+  }
+  .mode-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 8px; margin-bottom: 20px;
+  }
+  .mode-btn {
+    padding: 10px 4px; border: 2px solid #333;
+    border-radius: 10px; background: transparent;
+    color: #ccc; font-size: 12px; cursor: pointer;
+    text-align: center;
+  }
+  .mode-btn.active { border-color: #60a5fa; color: #60a5fa; background: rgba(96,165,250,0.1); }
+  .mode-btn:active { opacity: 0.7; }
+  .back-section { transition: opacity 0.3s; }
+  .back-section.hidden { opacity: 0.3; pointer-events: none; }
+  .stop-bar {
+    position: fixed; bottom: 0; left: 0; right: 0;
+    padding: 16px; background: #1a1a2e;
+    border-top: 1px solid #333; z-index: 100;
+  }
+  .btn-stop {
+    display: block; width: 100%; padding: 16px;
+    border: none; border-radius: 12px;
+    font-size: 18px; font-weight: 700;
+    background: #ef4444; color: #fff;
+    cursor: pointer;
+  }
+  .btn-stop:active { background: #dc2626; }
+  .log {
+    margin-top: 16px; padding: 10px;
+    background: #111; border-radius: 8px;
+    font-size: 11px; color: #666;
+    max-height: 100px; overflow-y: auto;
+    word-break: break-all;
+  }
+</style>
+</head>
+<body>
+<h1>🎮 小月的遥控器</h1>
+<div id="status" class="status">未连接</div>
+<div class="device-select">
+  <button class="device-btn active" id="devK" onclick="selectDevice('K')">🔮 按摩棒 K</button>
+  <button class="device-btn" id="devH" onclick="selectDevice('H')">💋 吮吸 H</button>
+</div>
+<button id="connectBtn" class="btn-connect" onclick="toggleConnect()">连接设备</button>
+<div class="section-title" id="frontTitle">前端 · 振动 + 伸缩</div>
+<div class="mode-grid" id="modeGrid"></div>
+<div class="slider-group">
+  <div class="slider-label"><span>前端强度</span><span id="frontVal">0</span></div>
+  <input type="range" id="frontSlider" min="0" max="10" value="0" oninput="setFront()">
+</div>
+<div class="back-section" id="backSection">
+  <div class="section-title">后端</div>
+  <div class="slider-group">
+    <div class="slider-label"><span>后端强度</span><span id="backVal">0</span></div>
+    <input type="range" id="backSlider" min="0" max="10" value="0" oninput="setBack()">
+  </div>
+</div>
+<div class="log" id="log"></div>
+<div class="stop-bar">
+  <button class="btn-stop" onclick="stopAll()">⛔ 全部停止</button>
+</div>
+<script>
+const SERVICE = 0xFFE0;
+const CHAR_WRITE = 0xFFE1;
+const MODES = ['恒定','脉冲','渐强','渐弱','呼吸','快闪','慢闪','随机'];
+let deviceType = 'K';
+let device = null, characteristic = null;
+let currentCmds = [];
+let sendTimer = null;
+let frontMode = 1, frontLevel = 0, backLevel = 0;
+function getResendInterval() { return deviceType === 'K' ? 100 : 1500; }
+function buildModeGrid() {
+  const grid = document.getElementById('modeGrid');
+  grid.innerHTML = '';
+  MODES.forEach((name, i) => {
+    const btn = document.createElement('button');
+    btn.className = 'mode-btn' + (i === 0 ? ' active' : '');
+    btn.textContent = name;
+    btn.onclick = () => selectMode(i + 1);
+    grid.appendChild(btn);
+  });
+}
+buildModeGrid();
+function selectDevice(type) {
+  if (characteristic) { doStop(); }
+  deviceType = type;
+  document.getElementById('devK').classList.toggle('active', type === 'K');
+  document.getElementById('devH').classList.toggle('active', type === 'H');
+  document.getElementById('backSection').classList.toggle('hidden', type === 'H');
+  document.getElementById('frontTitle').textContent = type === 'K' ? '前端 · 振动 + 伸缩' : '前端 · 吮吸';
+  frontMode = 1; frontLevel = 0; backLevel = 0;
+  document.getElementById('frontSlider').value = 0;
+  document.getElementById('frontVal').textContent = '0';
+  document.getElementById('backSlider').value = 0;
+  document.getElementById('backVal').textContent = '0';
+  buildModeGrid();
+  if (sendTimer) {
+    clearInterval(sendTimer);
+    sendTimer = setInterval(sendLoop, getResendInterval());
+  }
+  log('切换到 ' + (type === 'K' ? '按摩棒 K' : '吮吸 H'));
+}
+function selectMode(m) {
+  frontMode = m;
+  document.querySelectorAll('.mode-btn').forEach((b, i) => {
+    b.classList.toggle('active', i === m - 1);
+  });
+  updateCmds();
+}
+function bytes(...a) { return new Uint8Array(a); }
+function frontCmd(mode, level) { return bytes(0x55, 0x04, 0x00, 0x00, mode, level, 0xAA); }
+function backCmd(level) { return bytes(0x55, 0x03, level, 0x00, 0x00, 0x00); }
+function stopFrontCmd() { return bytes(0x55, 0x04, 0x00, 0x00, 0x00, 0x00, 0xAA); }
+function stopBackCmd() { return bytes(0x55, 0x03, 0x00, 0x00, 0x00, 0x00); }
+function updateCmds() {
+  const cmds = [];
+  if (frontLevel > 0) cmds.push(frontCmd(frontMode, frontLevel));
+  else cmds.push(stopFrontCmd());
+  if (deviceType === 'K') {
+    if (backLevel > 0) cmds.push(backCmd(backLevel));
+    else cmds.push(stopBackCmd());
+  }
+  currentCmds = cmds;
+}
+function setFront() {
+  frontLevel = parseInt(document.getElementById('frontSlider').value);
+  document.getElementById('frontVal').textContent = frontLevel;
+  updateCmds(); resetIdle();
+}
+function setBack() {
+  backLevel = parseInt(document.getElementById('backSlider').value);
+  document.getElementById('backVal').textContent = backLevel;
+  updateCmds(); resetIdle();
+}
+function setStatus(text, cls) {
+  const el = document.getElementById('status');
+  el.textContent = text;
+  el.className = 'status' + (cls ? ' ' + cls : '');
+}
+function log(msg) {
+  const el = document.getElementById('log');
+  const t = new Date().toLocaleTimeString();
+  el.textContent = t + ' ' + msg + '\n' + el.textContent;
+}
+async function toggleConnect() {
+  if (characteristic) {
+    await doStop();
+    if (device && device.gatt.connected) device.gatt.disconnect();
+    characteristic = null; device = null;
+    clearInterval(sendTimer); sendTimer = null;
+    setStatus('已断开');
+    document.getElementById('connectBtn').textContent = '连接设备';
+    document.getElementById('connectBtn').classList.remove('connected');
+    log('断开'); return;
+  }
+  try {
+    setStatus('扫描中…');
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [SERVICE] }],
+      optionalServices: [SERVICE],
+    });
+    device.addEventListener('gattserverdisconnected', () => {
+      characteristic = null;
+      clearInterval(sendTimer); sendTimer = null;
+      setStatus('连接断开', 'error');
+      document.getElementById('connectBtn').textContent = '连接设备';
+      document.getElementById('connectBtn').classList.remove('connected');
+      log('蓝牙断开');
+    });
+    setStatus('连接中…');
+    const gatt = await device.gatt.connect();
+    const service = await gatt.getPrimaryService(SERVICE);
+    characteristic = await service.getCharacteristic(CHAR_WRITE);
+    const handshake = [
+      bytes(0x55, 0x04, 0x00, 0x00, 0x01, 0xFF, 0xAA),
+      bytes(0x55, 0x04, 0x00, 0x00, 0x00, 0x00, 0xAA),
+      bytes(0x55, 0x03, 0x00, 0x00, 0x00, 0x00),
+    ];
+    for (const h of handshake) {
+      await characteristic.writeValueWithoutResponse(h);
+    }
+    currentCmds = [stopFrontCmd()];
+    if (deviceType === 'K') currentCmds.push(stopBackCmd());
+    sendTimer = setInterval(sendLoop, getResendInterval());
+    setStatus('已连接 · ' + (device.name || (deviceType === 'K' ? 'SL278K' : 'SL278H')), 'connected');
+    document.getElementById('connectBtn').textContent = '断开连接';
+    document.getElementById('connectBtn').classList.add('connected');
+    log('已连接 ' + (device.name || ''));
+  } catch (e) {
+    setStatus('连接失败: ' + e.message, 'error');
+    log('错误: ' + e.message);
+  }
+}
+async function sendLoop() {
+  if (!characteristic) return;
+  for (const cmd of currentCmds) {
+    try { await characteristic.writeValueWithoutResponse(cmd); } catch {}
+  }
+}
+async function doStop() {
+  currentCmds = [stopFrontCmd()];
+  if (deviceType === 'K') currentCmds.push(stopBackCmd());
+  document.getElementById('frontSlider').value = 0;
+  document.getElementById('backSlider').value = 0;
+  document.getElementById('frontVal').textContent = '0';
+  document.getElementById('backVal').textContent = '0';
+  frontLevel = 0; backLevel = 0;
+  if (characteristic) {
+    for (let i = 0; i < 5; i++) {
+      try {
+        await characteristic.writeValueWithoutResponse(stopFrontCmd());
+        if (deviceType === 'K') await characteristic.writeValueWithoutResponse(stopBackCmd());
+      } catch {}
+    }
+  }
+  setTimeout(() => { currentCmds = []; }, 500);
+  log('已停止');
+}
+function stopAll() { doStop(); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) doStop(); });
+window.addEventListener('beforeunload', () => { doStop(); });
+let idleTimer = null;
+function resetIdle() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { doStop(); log('10分钟无操作，自动停止'); }, 10 * 60 * 1000);
+}
+document.addEventListener('touchstart', resetIdle);
+document.addEventListener('click', resetIdle);
+resetIdle();
+</script>
+</body>
+</html>
