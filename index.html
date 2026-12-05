@@ -88,7 +88,7 @@
     margin-top: 16px; padding: 10px;
     background: #111; border-radius: 8px;
     font-size: 11px; color: #666;
-    max-height: 100px; overflow-y: auto;
+    max-height: 120px; overflow-y: auto;
     word-break: break-all;
   }
 </style>
@@ -214,10 +214,32 @@ async function toggleConnect() {
   }
   try {
     setStatus('扫描中…');
-    device = await navigator.bluetooth.requestDevice({
-      filters: [{ services: [SERVICE] }],
-      optionalServices: [SERVICE],
-    });
+    log('开始扫描… 设备类型=' + deviceType);
+    var requestOpts;
+    try {
+      // 方案一：用 service filter
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{ services: [SERVICE] }],
+        optionalServices: [SERVICE],
+      });
+    } catch (e1) {
+      log('方案一失败: ' + (e1.message || e1) + '，尝试方案二…');
+      // 方案二：用 namePrefix
+      try {
+        device = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: 'SL278' }],
+          optionalServices: [SERVICE],
+        });
+      } catch (e2) {
+        log('方案二失败: ' + (e2.message || e2) + '，尝试方案三…');
+        // 方案三：接受所有设备
+        device = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: [SERVICE],
+        });
+      }
+    }
+    log('选中设备: ' + (device.name || '未知名称') + ' id=' + device.id);
     device.addEventListener('gattserverdisconnected', () => {
       characteristic = null;
       clearInterval(sendTimer); sendTimer = null;
@@ -227,9 +249,13 @@ async function toggleConnect() {
       log('蓝牙断开');
     });
     setStatus('连接中…');
+    log('GATT 连接中…');
     const gatt = await device.gatt.connect();
+    log('GATT 已连接，获取服务…');
     const service = await gatt.getPrimaryService(SERVICE);
+    log('服务 FFE0 已找到，获取特征…');
     characteristic = await service.getCharacteristic(CHAR_WRITE);
+    log('特征 FFE1 已找到，发送握手…');
     const handshake = [
       bytes(0x55, 0x04, 0x00, 0x00, 0x01, 0xFF, 0xAA),
       bytes(0x55, 0x04, 0x00, 0x00, 0x00, 0x00, 0xAA),
@@ -238,16 +264,17 @@ async function toggleConnect() {
     for (const h of handshake) {
       await characteristic.writeValueWithoutResponse(h);
     }
+    log('握手完成');
     currentCmds = [stopFrontCmd()];
     if (deviceType === 'K') currentCmds.push(stopBackCmd());
     sendTimer = setInterval(sendLoop, getResendInterval());
     setStatus('已连接 · ' + (device.name || (deviceType === 'K' ? 'SL278K' : 'SL278H')), 'connected');
     document.getElementById('connectBtn').textContent = '断开连接';
     document.getElementById('connectBtn').classList.add('connected');
-    log('已连接 ' + (device.name || ''));
+    log('✅ 已连接 ' + (device.name || ''));
   } catch (e) {
-    setStatus('连接失败: ' + e.message, 'error');
-    log('错误: ' + e.message);
+    setStatus('连接失败: ' + (e.message || String(e)), 'error');
+    log('❌ 错误: ' + (e.message || String(e)) + ' | ' + (e.name || ''));
   }
 }
 async function sendLoop() {
